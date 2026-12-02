@@ -247,6 +247,8 @@ body:has(.ebar) main{padding-bottom:120px}
 .cprev pre{font:13px/1.5 Inter,sans-serif;white-space:pre-wrap;margin:8px 0 0;color:var(--ink)}
 .cbtn a{text-decoration:none;display:inline-flex;align-items:center}
 .cbtn a.ghost{color:var(--navy);font-weight:500}
+.sy{display:grid;gap:2px;justify-items:end}.dlr{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}.dlb{border:1px solid rgba(255,255,255,.3);background:rgba(255,255,255,.08);color:#fff;border-radius:8px;padding:7px 12px;font-size:13px;font-weight:600;min-height:36px;text-decoration:none;display:inline-flex;align-items:center}.dlb:hover{background:rgba(255,255,255,.16)}.upd{font-size:12px;color:#93a0b3}
+@media(max-width:600px){.sy{justify-items:start}}
 .note-s{font-size:13px;color:var(--mute);margin:6px 0 0}
 @media(max-width:600px){.row{grid-template-columns:40px minmax(0,1fr);row-gap:2px}.r{grid-column:2;flex-direction:row;align-items:center;gap:10px;text-align:left}.r:empty{display:none}}
 .add{display:flex;align-items:center;justify-content:center;gap:6px;min-height:120px}
@@ -370,6 +372,7 @@ const msgBox=(m,dark)=>`<div class="msg ${dark?'dk':''}"><textarea readonly rows
 const cnt=m=>L.filter(s=>m.done[s.id]).length;
 const lastWeek=id=>{const[y,m]=id.split('-').map(Number);const L=new Date(y,m,0).getDate();return (L-6)+'–'+L+' '+AYK[m-1]};
 let state;try{state=JSON.parse(document.getElementById('state').textContent)}catch(e){state={v:1,updatedAt:0,months:[]}}
+const EMB=state.updatedAt||0;
 const migrate=()=>state.months.forEach(m=>{if(m.done&&m.done.s3){m.done.s3a=m.done.s3a||m.done.s3;m.done.s3b=m.done.s3b||m.done.s3;delete m.done.s3}if(m.done&&m.done.s7){DEFAULT.filter(x=>x.lv>0).forEach(s=>{m.done[s.id]=m.done[s.id]||m.done.s7});delete m.done.s7}});
 migrate();syncSteps();
 let art=null,timer=null,confirmDel=null,curPh=null,editNum=false,editMode=false,dlg=null,noteOpen=null,cdlg=null,chosen=new Set(),confirmBulk=false,confirmStep=null,confirmReset=false,noClickUntil=0,restoreY=null;
@@ -459,7 +462,7 @@ const placeInGroup=(list,o)=>{let k=-1;list.forEach((x,i)=>{if(x.g<=o.g)k=i});li
 function render(){const anc=app.firstChild?captureAnchor():null;pickCur();const m=state.months.find(x=>x.id===cur);
  const op=open(),cl=closed();
  const cg=m&&!nxt(m)?`<div class="congrats" role="status"><b>Tebrikler!</b> ${esc(label(m.id))} aylık raporu tamamlandı.</div>`:'';
- app.innerHTML=cg+`<header><div class="wrap"><div class="top"><div class="ttl"><div class="eb">EMAY YÖNETİM SİSTEMİ</div><h1>Aylık Rapor <em>Takibi</em></h1><p class="lead">Hangi ayın raporu, hangi adımda, hangi katta — tek bakışta.</p></div><div id="sync">Hazır</div></div>
+ app.innerHTML=cg+`<header><div class="wrap"><div class="top"><div class="ttl"><div class="eb">EMAY YÖNETİM SİSTEMİ</div><h1>Aylık Rapor <em>Takibi</em></h1><p class="lead">Hangi ayın raporu, hangi adımda, hangi katta — tek bakışta.</p></div><div class="sy"><div id="sync">Hazır</div><div class="upd">${state.updatedAt?'Son değişiklik: '+esc(fmtTs(state.updatedAt)):''}</div>${art?'':`<div class="dlr"><button class="dlb" data-act="dlhtml">Güncel hâli indir (index.html)</button><a class="dlb" href="https://github.com/ScorchingAstrology/Ayl-kRaporTakibim/upload/main" target="_blank" rel="noopener">GitHub’a yükle</a></div>`}</div></div>
  <div class="lbl">AÇIK AYLAR</div><div class="months">${op.map(card).join('')}<button class="mc add" data-act="add"><span>+</span> ${esc(label(nextId((state.months[state.months.length-1]||{id:iso(new Date()).slice(0,7)}).id)))} raporunu başlat</button></div>
  ${cl.length?`<div class="lbl">BİTEN AYLAR</div><div class="arch">${cl.map(x=>`<button class="${x.id===cur?'on':''}" data-act="sel" data-id="${esc(x.id)}">${esc(label(x.id))}</button>`).join('')}</div>`:''}</div></header>
  <main class="wrap"> ${m?nowPanel(m)+phases(m)+`<section class="card phase"><div class="ph"><h3>Notlar</h3><span>${esc(label(m.id))}</span></div>
@@ -473,13 +476,14 @@ function buildDoc(){const head=[...document.head.querySelectorAll('[data-own]')]
  return '<!DOCTYPE html>\n<html lang="tr">\n<head>\n'+head+'\n</head>\n<body>\n<div id="app"></div>\n<script data-own type="application/json" id="state">'+json+'<\/script>\n'+document.getElementById('appjs').outerHTML+'\n</body>\n</html>'}
 async function push(){timer=null;if(dlg||cdlg||drag||noteOpen||(document.activeElement&&document.activeElement.id==='note')){timer=setTimeout(push,1500);return}uiSave();try{await art.publish(buildDoc());setSync('Kaydedildi')}catch(e){const c=String((e&&(e.code||e.message))||e);
  if(/not_granted|not_writer/.test(c))setSync('Salt okunur — değişiklik kaydedilmez','bad');else if(!/conflict/.test(c))setSync('Kaydedilemedi, tekrar deneyin.','bad')}}
-function save(){state.updatedAt=Date.now();try{localStorage.setItem(KEY,JSON.stringify(state))}catch(e){}
+function save(){state.updatedAt=Date.now();try{localStorage.setItem(KEY,JSON.stringify({base:EMB,state}))}catch(e){}
  if(art){setSync('Kaydediliyor…','busy');clearTimeout(timer);timer=setTimeout(push,1500)}else setSync('Bu cihazda kayıtlı')}
 app.addEventListener('click',e=>{if(Date.now()<noClickUntil){e.preventDefault();e.stopPropagation();return}{const rw=e.target.closest('.row[data-sid]');anchorId=rw?rw.dataset.sid:null}const b=e.target.closest('[data-act]');if(!b)return;const a=b.dataset.act;const m=state.months.find(x=>x.id===cur);
  if(a==='cclose'){if(b.classList.contains('dlgbg')&&e.target!==b)return;cdlg=null;render();return}
  if(a==='cdone'){const id=b.dataset.s;if(m&&!m.done[id])m.done[id]=iso(new Date());cdlg=null;anchorId=id;save();setTimeout(render,0);return}
  if(a==='madd'){addMail();return}
  if(a==='mrm'){b.closest('.mchip').remove();return}
+ if(a==='dlhtml'){try{const u=URL.createObjectURL(new Blob([buildDoc()],{type:'text/html'}));const l=document.createElement('a');l.href=u;l.download='index.html';document.body.appendChild(l);l.click();l.remove();setTimeout(()=>URL.revokeObjectURL(u),4000)}catch(_){}return}
  if(a==='padd'){addPerson();return}
  if(a==='nopen'){noteOpen=b.dataset.s;render();const i=document.getElementById('nin');if(i)i.focus({preventScroll:true});return}
  if(a==='nclose'){noteOpen=null;render();return}
@@ -569,8 +573,8 @@ let restoreA=null;try{const u=JSON.parse(sessionStorage.getItem(UIK)||'null');if
 render();
 if(restoreY!=null){const go=()=>{if(!restoreAnchor(restoreA))scrollTo(0,restoreY)};requestAnimationFrame(go);try{document.fonts&&document.fonts.ready.then(()=>requestAnimationFrame(go))}catch(_){}}
 (async()=>{try{if(window.claude&&typeof window.claude.use==='function')art=await window.claude.use('artifact')}catch(e){art=null}
- if(!art){try{const l=JSON.parse(localStorage.getItem(KEY)||'null');if(l&&l.months&&l.updatedAt>(state.updatedAt||0)){state=l;migrate();syncSteps();render()}}catch(e){}
-  setSync('Bu cihazda kayıtlı')}else setSync('Telefon ve bilgisayarla eşitleniyor')})();
+ if(!art){try{const raw=JSON.parse(localStorage.getItem(KEY)||'null');if(raw&&raw.base===EMB&&raw.state&&Array.isArray(raw.state.months)){state=raw.state;migrate();syncSteps();render()}}catch(e){}
+  setSync('Bu cihazda kayıtlı')}else{setSync('Telefon ve bilgisayarla eşitleniyor');render()}})();
 }
 </script>
 </body>
