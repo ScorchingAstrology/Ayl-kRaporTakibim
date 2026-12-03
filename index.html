@@ -249,6 +249,11 @@ body:has(.ebar) main{padding-bottom:120px}
 .cbtn a.ghost{color:var(--navy);font-weight:500}
 .sy{display:grid;gap:2px;justify-items:end}.dlr{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}.dlb{border:1px solid rgba(255,255,255,.3);background:rgba(255,255,255,.08);color:#fff;border-radius:8px;padding:7px 12px;font-size:13px;font-weight:600;min-height:36px;text-decoration:none;display:inline-flex;align-items:center}.dlb:hover{background:rgba(255,255,255,.16)}.upd{font-size:12px;color:#93a0b3}
 @media(max-width:600px){.sy{justify-items:start}}
+.toast{position:fixed;left:50%;bottom:calc(96px + env(safe-area-inset-bottom));transform:translateX(-50%);z-index:90;background:var(--ok);color:#fff;font-weight:600;font-size:14px;padding:10px 16px;border-radius:10px;box-shadow:0 10px 30px rgba(0,0,0,.25);max-width:90vw;text-align:center}
+.serr{background:light-dark(#fdeeee,#3a1c1c);color:var(--warn);border-radius:8px;padding:8px 10px;font-size:13px;margin:10px 0 0}
+.auto{border:1px dashed var(--fieldb);border-radius:10px;padding:8px 12px;display:grid;gap:6px}.auto summary{cursor:pointer;font-size:14px;font-weight:600}
+.cbtn .go:disabled{opacity:.7;cursor:progress}
+.who{font-size:12px;color:#c3ccd9;align-self:center;margin-right:2px}
 .note-s{font-size:13px;color:var(--mute);margin:6px 0 0}
 @media(max-width:600px){.row{grid-template-columns:40px minmax(0,1fr);row-gap:2px}.r{grid-column:2;flex-direction:row;align-items:center;gap:10px;text-align:left}.r:empty{display:none}}
 .add{display:flex;align-items:center;justify-content:center;gap:6px;min-height:120px}
@@ -312,6 +317,41 @@ const isMail=e=>/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(e).trim());
 const myMail=()=>(state.settings&&state.settings.myEmail)||'';
 const DEFSUB='{ay} Aylık Raporu – Aşama tamamlandı: {adım}';
 const DEFBODY='Merhaba,\n\n{ay} Aylık Raporu kapsamında aşağıdaki aşama {tarih} tarihinde tamamlanmıştır:\n\n• {adım}\n\nBilgilerinize sunarım.\nİyi çalışmalar.';
+const SKEY='rapor-takip-send';
+const sendCfg=()=>{try{return JSON.parse(localStorage.getItem(SKEY)||'{}')||{}}catch(_){return{}}};
+const setSendCfg=c=>{try{localStorage.setItem(SKEY,JSON.stringify(c))}catch(_){}};
+let sending=false,sendErr='';
+function toast(t){const d=document.createElement('div');d.className='toast';d.setAttribute('role','status');d.textContent=t;document.body.appendChild(d);setTimeout(()=>d.remove(),3200)}
+const inClaude=!!(window.claude&&typeof window.claude.use==='function');
+const CKK='rapor-takip-cloud-key';
+let rev=null,ctimer=null,ldlg=false,lerr='',lbusy=false,lurl='';
+const cloudUrl=()=>(state.settings&&state.settings.api)||'';
+const cloudKey=()=>{try{return localStorage.getItem(CKK)||''}catch(_){return''}};
+const cloudOn=()=>!inClaude&&/^https:\/\/script\.google\.com\//.test(cloudUrl());
+const canWrite=()=>!cloudOn()||!!cloudKey();
+const canSend=()=>(cloudOn()&&!!cloudKey())||!!sendCfg().url;
+const cacheLocal=()=>{try{localStorage.setItem(KEY,JSON.stringify({base:EMB,state,rev}))}catch(_){}};
+function applyRemote(st,r){if(!st||!Array.isArray(st.months))return;const api=cloudUrl();st.settings=Object.assign({},st.settings,api?{api}:{});state=st;rev=r;migrate();syncSteps();pickCur();render();cacheLocal()}
+async function cloudLoad(first){if(!cloudOn())return;try{const r=await fetch(cloudUrl()+'?t='+Date.now());const j=await r.json();if(!j.ok)throw 0;
+ if(j.state){if(j.rev!==rev&&!ctimer)applyRemote(j.state,j.rev);setSync(cloudKey()?'Bulutla eşitlendi':'Görüntüleme modu')}
+ else{rev=j.rev||0;if(cloudKey())cloudSave();else setSync('Görüntüleme modu')}}catch(_){if(first)setSync('Buluta ulaşılamadı, bu cihazdaki hâl gösteriliyor','bad')}}
+async function cloudSave(){ctimer=null;if(!cloudOn()||!cloudKey())return;if(dlg||cdlg||ldlg||drag||noteOpen||(document.activeElement&&document.activeElement.id==='note')){ctimer=setTimeout(cloudSave,1200);return}
+ setSync('Kaydediliyor…','busy');
+ try{const r=await fetch(cloudUrl(),{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({action:'save',key:cloudKey(),base:rev,state})});const j=await r.json();
+  if(j.ok){rev=j.rev;cacheLocal();setSync('Buluta kaydedildi')}
+  else if(j.err==='conflict'){applyRemote(j.state,j.rev);setSync('Bulutla eşitlendi');toast('Başka bir cihazdaki daha yeni hâl yüklendi. Son işleminizi kontrol edin.')}
+  else if(j.err==='key'){setSync('Şifre hatalı, buluta kaydedilmedi','bad')}
+  else setSync('Buluta kaydedilemedi','bad')}
+ catch(_){setSync('Bağlantı yok, tekrar denenecek','bad');ctimer=setTimeout(cloudSave,15000)}}
+let cloudStarted=false;
+function startCloud(){if(cloudStarted)return;cloudStarted=true;setInterval(()=>{if(document.visibilityState==='visible'&&!ctimer&&!dlg&&!cdlg&&!ldlg&&!drag&&!noteOpen)cloudLoad()},20000);document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&!ctimer)cloudLoad();else if(document.visibilityState==='hidden'&&ctimer){clearTimeout(ctimer);cloudSave()}});addEventListener('focus',()=>{if(!ctimer)cloudLoad()})}
+function ldialog(){if(!ldlg)return'';return `<div class="dlgbg" data-act="lclose"><form class="dlg" id="lform" role="dialog" aria-modal="true" aria-labelledby="ldt"><h3 id="ldt">Giriş yap</h3>
+ <p class="fh" style="font-size:14px">Giriş yapınca işaretleriniz ve düzenlemeleriniz Google Drive’daki kayda yazılır; her cihazda aynı hâli görürsünüz.</p>
+ <label for="l_url">Bulut adresi (Google Apps Script)</label><input id="l_url" type="url" required value="${esc(lurl||cloudUrl())}" placeholder="https://script.google.com/macros/s/…/exec">
+ <label for="l_key">Şifre</label><input id="l_key" type="password" required autocomplete="current-password">
+ ${lerr?`<p class="serr" role="alert">${esc(lerr)}</p>`:''}
+ <div class="dbtn"><span></span><button type="button" class="ghost" data-act="lclose">Vazgeç</button><button type="submit" class="go" ${lbusy?'disabled':''}>${lbusy?'Kontrol ediliyor…':'Giriş yap'}</button></div></form></div>`}
+async function sendMail(m,s){const cl=cloudOn()&&cloudKey();const c=cl?{url:cloudUrl(),key:cloudKey()}:sendCfg();const r=await fetch(c.url,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({action:'mail',key:c.key||'',to:mailTo(s),subject:mailFill(s.mail.sub||DEFSUB,m,s),body:mailBody(m,s)})});const j=await r.json().catch(()=>({}));if(!j.ok){const M={key:'gizli anahtar eşleşmedi',to:'geçerli alıcı yok',domain:'izin verilmeyen bir alıcı adresi var',quota:'günlük gönderim sınırı doldu'};throw new Error(M[j.err]||j.err||('HTTP '+r.status))}return j}
 const DEFLINK='https://scorchingastrology.github.io/Ayl-kRaporTakibim/';
 const pageLink=()=>(state.settings&&state.settings.link)||(/github\.io$/.test(location.hostname)?location.origin+location.pathname:DEFLINK);
 const mailBody=(m,s)=>{const t=s.mail.body||DEFBODY;let b=mailFill(t,m,s);if(!/\{link\}/.test(t)&&pageLink())b+='\n\nGüncel durumu bu sayfadan takip edebilirsiniz:\n'+pageLink();return b};
@@ -325,8 +365,8 @@ function cdialog(m){if(!cdlg||!m)return'';const s=S.find(x=>x.id===cdlg);if(!s||
  <p class="cq"><b>${esc(tt(s,m))}</b> adımı tamamlandı olarak işaretlenecek ve aşağıdaki adreslere bildirim e-postası hazırlanacak.</p>
  <div class="mto">${to.length?to.map(e=>`<span class="mchip">${MAILI}${esc(e)}</span>`).join(''):'<span class="cw">Bu adım için henüz e-posta adresi eklenmemiş.</span>'}</div>
  <div class="cprev"><div><span>Konu</span>${esc(mailFill(s.mail.sub||DEFSUB,m,s))}</div><pre>${esc(mailBody(m,s))}</pre></div>
- <div class="dbtn cbtn">${to.length?`<a class="go" href="${esc(gmailUrl(m,s))}" target="_blank" rel="noopener" data-act="cdone" data-s="${esc(s.id)}">Tamamla ve Gmail’de taslağı aç</a><a class="ghost" href="${esc(mailtoUrl(m,s))}" data-act="cdone" data-s="${esc(s.id)}">E-posta uygulamasında aç</a>`:''}<button type="button" class="ghost" data-act="cdone" data-s="${esc(s.id)}">Yalnızca tamamla</button><button type="button" class="ghost" data-act="cclose">Vazgeç</button></div>
- <p class="fh">E-posta, gönder tuşuna sizin basmanız için taslak olarak açılır.</p></div></div>`}
+ ${sendErr?`<p class="serr" role="alert">${esc(sendErr)}</p>`:''}<div class="dbtn cbtn">${to.length&&canSend()?`<button type="button" class="go" data-act="csend" data-s="${esc(s.id)}" ${sending?'disabled':''}>${sending?'Gönderiliyor…':'Onayla ve e-postayı gönder'}</button>`:''}${to.length?`<a class="${canSend()?'ghost':'go'}" href="${esc(gmailUrl(m,s))}" target="_blank" rel="noopener" data-act="cdone" data-s="${esc(s.id)}">Tamamla ve Gmail’de taslağı aç</a><a class="ghost" href="${esc(mailtoUrl(m,s))}" data-act="cdone" data-s="${esc(s.id)}">E-posta uygulamasında aç</a>`:''}<button type="button" class="ghost" data-act="cdone" data-s="${esc(s.id)}">Yalnızca tamamla</button><button type="button" class="ghost" data-act="cclose">Vazgeç</button></div>
+ <p class="fh">${canSend()?'“Onayla ve e-postayı gönder” e-postayı doğrudan gönderir. Gmail ve e-posta uygulaması seçenekleri taslak açar.':'E-posta, gönder tuşuna sizin basmanız için taslak olarak açılır. Doğrudan gönderim için adım düzenleme penceresinden “Otomatik gönderim” ayarını yapın.'}</p></div></div>`}
 const fmtTs=t=>{const d=new Date(t);if(isNaN(d))return'';return d.getDate()+' '+AYK[d.getMonth()]+' '+d.getFullYear()+' · '+pad(d.getHours())+':'+pad(d.getMinutes())};
 const notesOf=(m,s)=>(m.notes&&Array.isArray(m.notes[s.id]))?m.notes[s.id]:[];
 function noteBlock(m,s){const ns=notesOf(m,s);const open=noteOpen===s.id;if(!ns.length&&!open)return `<div class="nts"><button class="nadd" data-act="nopen" data-s="${esc(s.id)}">+ Not ekle</button></div>`;
@@ -451,6 +491,10 @@ function dialog(m){if(!dlg)return'';const isNew=dlg==='new';const n=m&&nxt(m);co
  <label for="f_msub">Konu</label><input id="f_msub" value="${esc(s.mail&&s.mail.sub||DEFSUB)}">
  <label for="f_mbody">Metin</label><textarea id="f_mbody" rows="6">${esc(s.mail&&s.mail.body||DEFBODY)}</textarea>
  <p class="fh">{ay}, {adım}, {tarih} ve {link} yazdığınız yerlere ay adı, adım adı, günün tarihi ve takip sayfasının linki otomatik gelir. {link} yazmazsanız link metnin sonuna kendiliğinden eklenir.</p>
+ <details class="auto" ${sendCfg().url?'open':''}><summary>Otomatik gönderim (isteğe bağlı)</summary>
+ <label for="f_surl">Gönderim adresi (Google Apps Script)</label><input id="f_surl" type="url" value="${esc(sendCfg().url||'')}" placeholder="https://script.google.com/macros/s/…/exec">
+ <label for="f_skey">Gizli anahtar</label><input id="f_skey" type="password" value="${esc(sendCfg().key||'')}" autocomplete="off">
+ <p class="fh">Bu iki bilgi sadece bu cihazda saklanır, sayfanın içine yazılmaz. Her cihazda bir kez girmeniz gerekir.</p></details>
  <label for="f_link">Takip sayfası linki</label><input id="f_link" type="url" value="${esc(pageLink())}" placeholder="https://…"><p class="fh">E-postayı alanlar bu linkten sayfayı açar. Tüm adımlarda ortak kullanılır.</p>
  </div></div>
  <div class="dbtn">${isNew?'':`<button type="button" class="ghost danger" data-act="sdel">${confirmStep===s.id?'Emin misin? Sil':'Adımı sil'}</button>`}<span></span><button type="button" class="ghost" data-act="dclose">Vazgeç</button><button type="submit" class="go">Kaydet</button></div></form></div>`}
@@ -462,12 +506,12 @@ const placeInGroup=(list,o)=>{let k=-1;list.forEach((x,i)=>{if(x.g<=o.g)k=i});li
 function render(){const anc=app.firstChild?captureAnchor():null;pickCur();const m=state.months.find(x=>x.id===cur);
  const op=open(),cl=closed();
  const cg=m&&!nxt(m)?`<div class="congrats" role="status"><b>Tebrikler!</b> ${esc(label(m.id))} aylık raporu tamamlandı.</div>`:'';
- app.innerHTML=cg+`<header><div class="wrap"><div class="top"><div class="ttl"><div class="eb">EMAY YÖNETİM SİSTEMİ</div><h1>Aylık Rapor <em>Takibi</em></h1><p class="lead">Hangi ayın raporu, hangi adımda, hangi katta — tek bakışta.</p></div><div class="sy"><div id="sync">Hazır</div><div class="upd">${state.updatedAt?'Son değişiklik: '+esc(fmtTs(state.updatedAt)):''}</div>${art?'':`<div class="dlr"><button class="dlb" data-act="dlhtml">Güncel hâli indir (index.html)</button><a class="dlb" href="https://github.com/ScorchingAstrology/Ayl-kRaporTakibim/upload/main" target="_blank" rel="noopener">GitHub’a yükle</a></div>`}</div></div>
+ app.innerHTML=cg+`<header><div class="wrap"><div class="top"><div class="ttl"><div class="eb">EMAY YÖNETİM SİSTEMİ</div><h1>Aylık Rapor <em>Takibi</em></h1><p class="lead">Hangi ayın raporu, hangi adımda, hangi katta — tek bakışta.</p></div><div class="sy"><div id="sync">Hazır</div><div class="upd">${state.updatedAt?'Son değişiklik: '+esc(fmtTs(state.updatedAt)):''}</div>${inClaude?'':`<div class="dlr">${cloudOn()&&cloudKey()?`<span class="who">Giriş yapıldı</span><button class="dlb" data-act="logout">Çıkış</button>`:`<button class="dlb" data-act="login">${cloudOn()?'Giriş yap':'Bulutu bağla'}</button>`}${cloudOn()?'':`<button class="dlb" data-act="dlhtml">Güncel hâli indir (index.html)</button><a class="dlb" href="https://github.com/ScorchingAstrology/Ayl-kRaporTakibim/upload/main" target="_blank" rel="noopener">GitHub’a yükle</a>`}</div>`}</div></div>
  <div class="lbl">AÇIK AYLAR</div><div class="months">${op.map(card).join('')}<button class="mc add" data-act="add"><span>+</span> ${esc(label(nextId((state.months[state.months.length-1]||{id:iso(new Date()).slice(0,7)}).id)))} raporunu başlat</button></div>
  ${cl.length?`<div class="lbl">BİTEN AYLAR</div><div class="arch">${cl.map(x=>`<button class="${x.id===cur?'on':''}" data-act="sel" data-id="${esc(x.id)}">${esc(label(x.id))}</button>`).join('')}</div>`:''}</div></header>
  <main class="wrap"> ${m?nowPanel(m)+phases(m)+`<section class="card phase"><div class="ph"><h3>Notlar</h3><span>${esc(label(m.id))}</span></div>
  <p class="note-s">Kime ne zaman teslim ettin, kimden imza bekliyorsun…</p><textarea id="note" style="margin-top:8px">${esc(m.note||'')}</textarea></section>
- <div class="foot"><span class="note-s">Bir adımı geri almak için kutusuna tekrar dokun.</span><button class="ghost danger" data-act="del" data-id="${esc(m.id)}">${confirmDel===m.id?'Emin misin? '+esc(label(m.id))+' silinsin':esc(label(m.id))+' kaydını sil'}</button></div>`:'<p>Başlamak için bir ay ekle.</p>'}</main>`+mbar(m)+dialog(m)+cdialog(m)+cg;
+ <div class="foot"><span class="note-s">Bir adımı geri almak için kutusuna tekrar dokun.</span><button class="ghost danger" data-act="del" data-id="${esc(m.id)}">${confirmDel===m.id?'Emin misin? '+esc(label(m.id))+' silinsin':esc(label(m.id))+' kaydını sil'}</button></div>`:'<p>Başlamak için bir ay ekle.</p>'}</main>`+mbar(m)+dialog(m)+cdialog(m)+ldialog()+cg;
  setSync(syncText,syncCls);restoreAnchor(anc);anchorId=null;uiSave()}
 let syncText='Hazır',syncCls='';
 function setSync(t,c){syncText=t;syncCls=c||'';const e=document.getElementById('sync');if(e){e.textContent=t;e.className=syncCls}}
@@ -476,10 +520,17 @@ function buildDoc(){const head=[...document.head.querySelectorAll('[data-own]')]
  return '<!DOCTYPE html>\n<html lang="tr">\n<head>\n'+head+'\n</head>\n<body>\n<div id="app"></div>\n<script data-own type="application/json" id="state">'+json+'<\/script>\n'+document.getElementById('appjs').outerHTML+'\n</body>\n</html>'}
 async function push(){timer=null;if(dlg||cdlg||drag||noteOpen||(document.activeElement&&document.activeElement.id==='note')){timer=setTimeout(push,1500);return}uiSave();try{await art.publish(buildDoc());setSync('Kaydedildi')}catch(e){const c=String((e&&(e.code||e.message))||e);
  if(/not_granted|not_writer/.test(c))setSync('Salt okunur — değişiklik kaydedilmez','bad');else if(!/conflict/.test(c))setSync('Kaydedilemedi, tekrar deneyin.','bad')}}
-function save(){state.updatedAt=Date.now();try{localStorage.setItem(KEY,JSON.stringify({base:EMB,state}))}catch(e){}
- if(art){setSync('Kaydediliyor…','busy');clearTimeout(timer);timer=setTimeout(push,1500)}else setSync('Bu cihazda kayıtlı')}
+function save(){state.updatedAt=Date.now();try{localStorage.setItem(KEY,JSON.stringify({base:EMB,state,rev}))}catch(e){}
+ if(art){setSync('Kaydediliyor…','busy');clearTimeout(timer);timer=setTimeout(push,1500)}else if(cloudOn()){if(cloudKey()){clearTimeout(ctimer);setSync('Kaydediliyor…','busy');ctimer=setTimeout(cloudSave,700)}else setSync('Görüntüleme modu')}else setSync('Bu cihazda kayıtlı')}
 app.addEventListener('click',e=>{if(Date.now()<noClickUntil){e.preventDefault();e.stopPropagation();return}{const rw=e.target.closest('.row[data-sid]');anchorId=rw?rw.dataset.sid:null}const b=e.target.closest('[data-act]');if(!b)return;const a=b.dataset.act;const m=state.months.find(x=>x.id===cur);
- if(a==='cclose'){if(b.classList.contains('dlgbg')&&e.target!==b)return;cdlg=null;render();return}
+ if(!canWrite()&&['tick','upto','add','del','emode','sedit','sadd','ssel','slink','nopen','cdone','csend','editnum','savenum'].includes(a)){toast('Değişiklik yapmak için sağ üstten giriş yapın.');return}
+ if(a==='login'){ldlg=true;lerr='';render();const i=document.getElementById(cloudUrl()?'l_key':'l_url');if(i)i.focus();return}
+ if(a==='lclose'){if(lbusy)return;if(b.classList.contains('dlgbg')&&e.target!==b)return;ldlg=false;render();return}
+ if(a==='logout'){try{localStorage.removeItem(CKK)}catch(_){}toast('Çıkış yapıldı. Görüntüleme modundasınız.');render();return}
+ if(a==='cclose'&&sending)return;
+ if(a==='cclose'){sendErr='';if(b.classList.contains('dlgbg')&&e.target!==b)return;cdlg=null;render();return}
+ if(a==='csend'){if(sending||!m)return;const id=b.dataset.s;const st=S.find(x=>x.id===id);if(!st)return;sending=true;sendErr='';render();
+  sendMail(m,st).then(()=>{sending=false;if(!m.done[id])m.done[id]=iso(new Date());cdlg=null;anchorId=id;save();render();toast('E-posta gönderildi, adım tamamlandı.')}).catch(err=>{sending=false;sendErr='E-posta gönderilemedi ('+String(err&&err.message||err)+'). Adım işaretlenmedi. Gmail taslağıyla devam edebilir ya da ayarları kontrol edebilirsiniz.';render()});return}
  if(a==='cdone'){const id=b.dataset.s;if(m&&!m.done[id])m.done[id]=iso(new Date());cdlg=null;anchorId=id;save();setTimeout(render,0);return}
  if(a==='madd'){addMail();return}
  if(a==='mrm'){b.closest('.mchip').remove();return}
@@ -520,10 +571,18 @@ app.addEventListener('input',e=>{const m=state.months.find(x=>x.id===cur);if(!m)
  if(e.target.id==='note'){m.note=e.target.value;save()}});
 app.addEventListener('change',e=>{const m=state.months.find(x=>x.id===cur);if(!m)return;
  if(e.target.id==='due'){m.due=e.target.value;save();render()}});
+app.addEventListener('submit',async e=>{if(e.target.id!=='lform')return;e.preventDefault();if(lbusy)return;
+ const url=document.getElementById('l_url').value.trim(),key=document.getElementById('l_key').value;lurl=url;
+ if(!/^https:\/\/script\.google\.com\/macros\/s\/[^/]+\/exec/.test(url)){lerr='Adres https://script.google.com/macros/s/…/exec biçiminde olmalı.';render();return}
+ lbusy=true;lerr='';render();
+ try{const r=await fetch(url,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({action:'check',key})});const j=await r.json();
+  if(!j.ok){lbusy=false;lerr=j.err==='key'?'Şifre yanlış.':'Bağlantı kuruldu ama giriş başarısız ('+j.err+').';render();return}
+  try{localStorage.setItem(CKK,key)}catch(_){}state.settings=Object.assign({},state.settings,{api:url});lbusy=false;ldlg=false;render();toast('Giriş yapıldı. Değişiklikler artık buluta kaydediliyor.');await cloudLoad(true);startCloud()}
+ catch(_){lbusy=false;lerr='Bulut adresine ulaşılamadı. Adresi ve internet bağlantısını kontrol edin.';render()}});
 app.addEventListener('submit',e=>{if(e.target.id!=='sform')return;e.preventDefault();
  const v=id=>document.getElementById(id);const t=v('f_t').value.trim();if(!t)return;
  const o={t,h:v('f_h').value.trim(),p:v('f_p').value,g:+v('f_g').value,w:v('f_w').checked,lv:+v('f_lv').value,free:v('f_free').checked,pp:[...document.querySelectorAll('#f_pp .chip')].map(c=>c.dataset.name),mail:{on:v('f_mon').checked,me:v('f_mme').checked,to:[...document.querySelectorAll('#f_mto .mchip')].map(c=>c.dataset.mail),sub:v('f_msub').value.trim(),body:v('f_mbody').value}};
- {const my=v('f_my').value.trim();if(!my||isMail(my))state.settings=Object.assign({},state.settings,{myEmail:my});const lk=v('f_link').value.trim();if(!lk||/^https:\/\//.test(lk))state.settings=Object.assign({},state.settings,{link:lk})}
+ {const my=v('f_my').value.trim();if(!my||isMail(my))state.settings=Object.assign({},state.settings,{myEmail:my});{const u=v('f_surl').value.trim();if(!u||/^https:\/\/script\.google\.com\//.test(u))setSendCfg({url:u,key:v('f_skey').value.trim()})}const lk=v('f_link').value.trim();if(!lk||/^https:\/\//.test(lk))state.settings=Object.assign({},state.settings,{link:lk})}
  const list=own().map(strip);
  if(dlg==='new'){placeInGroup(list,{id:'u'+Date.now().toString(36),ms:'',...o})}
  else{const i=list.findIndex(x=>x.id===dlg);if(i<0)return;const old=list[i];const nw={...old,...o};
@@ -540,7 +599,7 @@ document.addEventListener('keydown',e=>{if(e.key==='Escape'&&cdlg){cdlg=null;ren
  if(e.target&&e.target.id==='nin'){if(e.key==='Enter'){e.preventDefault();saveNote()}else if(e.key==='Escape'){noteOpen=null;render()}}});
 function saveNote(){const i=document.getElementById('nin');const m=state.months.find(x=>x.id===cur);if(!i||!m||!noteOpen)return;const x=i.value.trim();if(!x){noteOpen=null;render();return}
  m.notes=m.notes||{};(m.notes[noteOpen]=m.notes[noteOpen]||[]).push({t:new Date().toISOString(),x});anchorId=noteOpen;noteOpen=null;save();render()}
-const enterEdit=()=>{if(editMode)return;editMode=true;try{navigator.vibrate&&navigator.vibrate(15)}catch(_){}render()};
+const enterEdit=()=>{if(editMode)return;if(!canWrite()){toast('Değişiklik yapmak için sağ üstten giriş yapın.');return}editMode=true;try{navigator.vibrate&&navigator.vibrate(15)}catch(_){}render()};
 app.addEventListener('dblclick',e=>{const r=e.target.closest('.row');if(!r||editMode||e.target.closest('textarea,input,a,.msg,.fol'))return;e.preventDefault();anchorId=r.dataset.sid||null;noClickUntil=Date.now()+300;enterEdit()});
 let lp=null;
 app.addEventListener('pointerdown',e=>{if(editMode||e.pointerType==='mouse')return;const r=e.target.closest('.row');if(!r||e.target.closest('textarea,input,a,.msg,.fol'))return;
@@ -573,8 +632,9 @@ let restoreA=null;try{const u=JSON.parse(sessionStorage.getItem(UIK)||'null');if
 render();
 if(restoreY!=null){const go=()=>{if(!restoreAnchor(restoreA))scrollTo(0,restoreY)};requestAnimationFrame(go);try{document.fonts&&document.fonts.ready.then(()=>requestAnimationFrame(go))}catch(_){}}
 (async()=>{try{if(window.claude&&typeof window.claude.use==='function')art=await window.claude.use('artifact')}catch(e){art=null}
- if(!art){try{const raw=JSON.parse(localStorage.getItem(KEY)||'null');if(raw&&raw.base===EMB&&raw.state&&Array.isArray(raw.state.months)){state=raw.state;migrate();syncSteps();render()}}catch(e){}
-  setSync('Bu cihazda kayıtlı')}else{setSync('Telefon ve bilgisayarla eşitleniyor');render()}})();
+ if(!art){try{const raw=JSON.parse(localStorage.getItem(KEY)||'null');if(raw&&raw.state&&Array.isArray(raw.state.months)&&(raw.base===EMB||(cloudOn()&&raw.rev!=null))){state=raw.state;if(raw.rev!=null)rev=raw.rev;migrate();syncSteps();render()}}catch(e){}
+  if(cloudOn()){setSync('Buluta bağlanıyor…','busy');cloudLoad(true);startCloud()}
+  else setSync('Bu cihazda kayıtlı')}else{setSync('Telefon ve bilgisayarla eşitleniyor');render()}})();
 }
 </script>
 </body>
