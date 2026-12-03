@@ -325,21 +325,38 @@ function toast(t){const d=document.createElement('div');d.className='toast';d.se
 const inClaude=!!(window.claude&&typeof window.claude.use==='function');
 const CKK='rapor-takip-cloud-key';
 let rev=null,ctimer=null,ldlg=false,lerr='',lbusy=false,lurl='';
-const cloudUrl=()=>(state.settings&&state.settings.api)||'';
+const cloudUrl=()=>(state.settings&&state.settings.api)||(()=>{try{return localStorage.getItem('rapor-takip-cloud-url')||''}catch(_){return''}})();
 const cloudKey=()=>{try{return localStorage.getItem(CKK)||''}catch(_){return''}};
 const cloudOn=()=>!inClaude&&/^https:\/\/script\.google\.com\//.test(cloudUrl());
 const canWrite=()=>!cloudOn()||!!cloudKey();
 const canSend=()=>(cloudOn()&&!!cloudKey())||!!sendCfg().url;
-const cacheLocal=()=>{try{localStorage.setItem(KEY,JSON.stringify({base:EMB,state,rev}))}catch(_){}};
-function applyRemote(st,r){if(!st||!Array.isArray(st.months))return;const api=cloudUrl();st.settings=Object.assign({},st.settings,api?{api}:{});state=st;rev=r;migrate();syncSteps();pickCur();render();cacheLocal()}
+let baseSnap=null;
+const cacheLocal=()=>{try{localStorage.setItem(KEY,JSON.stringify({base:EMB,state,rev,snap:baseSnap}))}catch(_){}};
+const J=x=>JSON.stringify(x===undefined?null:x);
+function merge3(base,local,remote){const r=JSON.parse(J(remote));base=base||{};
+ if(J(base.steps)!==J(local.steps))r.steps=local.steps;
+ if(J(base.settings)!==J(local.settings))r.settings=Object.assign({},r.settings,local.settings);
+ const bm=id=>(base.months||[]).find(x=>x.id===id),rm=id=>(r.months||[]).find(x=>x.id===id);
+ (local.months||[]).forEach(lm=>{const b=bm(lm.id),x=rm(lm.id);
+  if(!x){if(!b)r.months.push(JSON.parse(J(lm)));return}
+  const bd=(b&&b.done)||{},ld=lm.done||{};x.done=x.done||{};
+  Object.keys(ld).forEach(k=>{if(!(k in bd))x.done[k]=ld[k]});Object.keys(bd).forEach(k=>{if(!(k in ld))delete x.done[k]});
+  const bn=(b&&b.notes)||{},ln=lm.notes||{};const keys=new Set([...Object.keys(bn),...Object.keys(ln)]);
+  keys.forEach(k=>{if(J(bn[k])!==J(ln[k])){x.notes=x.notes||{};if(ln[k]===undefined)delete x.notes[k];else x.notes[k]=ln[k]}});
+  ['note','due'].forEach(f=>{if(!b||J(b[f])!==J(lm[f]))x[f]=lm[f]})});
+ (base.months||[]).forEach(b=>{if(!(local.months||[]).some(x=>x.id===b.id))r.months=r.months.filter(x=>x.id!==b.id)});
+ r.months.sort((a,b)=>a.id<b.id?-1:1);r.updatedAt=Date.now();return r}
+function applyRemote(st,r){if(!st||!Array.isArray(st.months))return;const api=cloudUrl();st.settings=Object.assign({},st.settings,api?{api}:{});state=st;rev=r;baseSnap=J(st);migrate();syncSteps();pickCur();render();cacheLocal()}
 async function cloudLoad(first){if(!cloudOn())return;try{const r=await fetch(cloudUrl()+'?t='+Date.now());const j=await r.json();if(!j.ok)throw 0;
  if(j.state){if(j.rev!==rev&&!ctimer)applyRemote(j.state,j.rev);setSync(cloudKey()?'Bulutla eşitlendi':'Görüntüleme modu')}
  else{rev=j.rev||0;if(cloudKey())cloudSave();else setSync('Görüntüleme modu')}}catch(_){if(first)setSync('Buluta ulaşılamadı, bu cihazdaki hâl gösteriliyor','bad')}}
 async function cloudSave(){ctimer=null;if(!cloudOn()||!cloudKey())return;if(dlg||cdlg||ldlg||drag||noteOpen||(document.activeElement&&document.activeElement.id==='note')){ctimer=setTimeout(cloudSave,1200);return}
  setSync('Kaydediliyor…','busy');
+ const sent=J(state);
  try{const r=await fetch(cloudUrl(),{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({action:'save',key:cloudKey(),base:rev,state})});const j=await r.json();
-  if(j.ok){rev=j.rev;cacheLocal();setSync('Buluta kaydedildi')}
-  else if(j.err==='conflict'){applyRemote(j.state,j.rev);setSync('Bulutla eşitlendi');toast('Başka bir cihazdaki daha yeni hâl yüklendi. Son işleminizi kontrol edin.')}
+  if(j.ok){rev=j.rev;baseSnap=sent;cacheLocal();setSync('Buluta kaydedildi')}
+  else if(j.err==='conflict'&&j.state){const merged=merge3(baseSnap?JSON.parse(baseSnap):null,state,j.state);state=merged;rev=j.rev;baseSnap=J(j.state);migrate();syncSteps();pickCur();render();cacheLocal();setSync('Diğer cihazla birleştiriliyor…','busy');ctimer=setTimeout(cloudSave,50)}
+  else if(j.err==='conflict'){applyRemote(j.state,j.rev)}
   else if(j.err==='key'){setSync('Şifre hatalı, buluta kaydedilmedi','bad')}
   else setSync('Buluta kaydedilemedi','bad')}
  catch(_){setSync('Bağlantı yok, tekrar denenecek','bad');ctimer=setTimeout(cloudSave,15000)}}
@@ -413,6 +430,7 @@ const cnt=m=>L.filter(s=>m.done[s.id]).length;
 const lastWeek=id=>{const[y,m]=id.split('-').map(Number);const L=new Date(y,m,0).getDate();return (L-6)+'–'+L+' '+AYK[m-1]};
 let state;try{state=JSON.parse(document.getElementById('state').textContent)}catch(e){state={v:1,updatedAt:0,months:[]}}
 const EMB=state.updatedAt||0;
+const EMBAPI=!!(state.settings&&state.settings.api);
 const migrate=()=>state.months.forEach(m=>{if(m.done&&m.done.s3){m.done.s3a=m.done.s3a||m.done.s3;m.done.s3b=m.done.s3b||m.done.s3;delete m.done.s3}if(m.done&&m.done.s7){DEFAULT.filter(x=>x.lv>0).forEach(s=>{m.done[s.id]=m.done[s.id]||m.done.s7});delete m.done.s7}});
 migrate();syncSteps();
 let art=null,timer=null,confirmDel=null,curPh=null,editNum=false,editMode=false,dlg=null,noteOpen=null,cdlg=null,chosen=new Set(),confirmBulk=false,confirmStep=null,confirmReset=false,noClickUntil=0,restoreY=null;
@@ -506,7 +524,7 @@ const placeInGroup=(list,o)=>{let k=-1;list.forEach((x,i)=>{if(x.g<=o.g)k=i});li
 function render(){const anc=app.firstChild?captureAnchor():null;pickCur();const m=state.months.find(x=>x.id===cur);
  const op=open(),cl=closed();
  const cg=m&&!nxt(m)?`<div class="congrats" role="status"><b>Tebrikler!</b> ${esc(label(m.id))} aylık raporu tamamlandı.</div>`:'';
- app.innerHTML=cg+`<header><div class="wrap"><div class="top"><div class="ttl"><div class="eb">EMAY YÖNETİM SİSTEMİ</div><h1>Aylık Rapor <em>Takibi</em></h1><p class="lead">Hangi ayın raporu, hangi adımda, hangi katta — tek bakışta.</p></div><div class="sy"><div id="sync">Hazır</div><div class="upd">${state.updatedAt?'Son değişiklik: '+esc(fmtTs(state.updatedAt)):''}</div>${inClaude?'':`<div class="dlr">${cloudOn()&&cloudKey()?`<span class="who">Giriş yapıldı</span><button class="dlb" data-act="logout">Çıkış</button>`:`<button class="dlb" data-act="login">${cloudOn()?'Giriş yap':'Bulutu bağla'}</button>`}${cloudOn()?'':`<button class="dlb" data-act="dlhtml">Güncel hâli indir (index.html)</button><a class="dlb" href="https://github.com/ScorchingAstrology/Ayl-kRaporTakibim/upload/main" target="_blank" rel="noopener">GitHub’a yükle</a>`}</div>`}</div></div>
+ app.innerHTML=cg+`<header><div class="wrap"><div class="top"><div class="ttl"><div class="eb">EMAY YÖNETİM SİSTEMİ</div><h1>Aylık Rapor <em>Takibi</em></h1><p class="lead">Hangi ayın raporu, hangi adımda, hangi katta — tek bakışta.</p></div><div class="sy"><div id="sync">Hazır</div><div class="upd">${state.updatedAt?'Son değişiklik: '+esc(fmtTs(state.updatedAt)):''}</div>${inClaude?'':`<div class="dlr">${cloudOn()&&cloudKey()?`<span class="who">Giriş yapıldı</span><button class="dlb" data-act="logout">Çıkış</button>`:`<button class="dlb" data-act="login">${cloudOn()?'Giriş yap':'Bulutu bağla'}</button>`}${cloudOn()&&cloudKey()&&state.settings&&state.settings.api&&EMBAPI?'':`<button class="dlb" data-act="dlhtml">Güncel hâli indir (index.html)</button><a class="dlb" href="https://github.com/ScorchingAstrology/Ayl-kRaporTakibim/upload/main" target="_blank" rel="noopener">GitHub’a yükle</a>`}</div>`}</div></div>
  <div class="lbl">AÇIK AYLAR</div><div class="months">${op.map(card).join('')}<button class="mc add" data-act="add"><span>+</span> ${esc(label(nextId((state.months[state.months.length-1]||{id:iso(new Date()).slice(0,7)}).id)))} raporunu başlat</button></div>
  ${cl.length?`<div class="lbl">BİTEN AYLAR</div><div class="arch">${cl.map(x=>`<button class="${x.id===cur?'on':''}" data-act="sel" data-id="${esc(x.id)}">${esc(label(x.id))}</button>`).join('')}</div>`:''}</div></header>
  <main class="wrap"> ${m?nowPanel(m)+phases(m)+`<section class="card phase"><div class="ph"><h3>Notlar</h3><span>${esc(label(m.id))}</span></div>
@@ -520,7 +538,7 @@ function buildDoc(){const head=[...document.head.querySelectorAll('[data-own]')]
  return '<!DOCTYPE html>\n<html lang="tr">\n<head>\n'+head+'\n</head>\n<body>\n<div id="app"></div>\n<script data-own type="application/json" id="state">'+json+'<\/script>\n'+document.getElementById('appjs').outerHTML+'\n</body>\n</html>'}
 async function push(){timer=null;if(dlg||cdlg||drag||noteOpen||(document.activeElement&&document.activeElement.id==='note')){timer=setTimeout(push,1500);return}uiSave();try{await art.publish(buildDoc());setSync('Kaydedildi')}catch(e){const c=String((e&&(e.code||e.message))||e);
  if(/not_granted|not_writer/.test(c))setSync('Salt okunur — değişiklik kaydedilmez','bad');else if(!/conflict/.test(c))setSync('Kaydedilemedi, tekrar deneyin.','bad')}}
-function save(){state.updatedAt=Date.now();try{localStorage.setItem(KEY,JSON.stringify({base:EMB,state,rev}))}catch(e){}
+function save(){state.updatedAt=Date.now();try{localStorage.setItem(KEY,JSON.stringify({base:EMB,state,rev,snap:baseSnap}))}catch(e){}
  if(art){setSync('Kaydediliyor…','busy');clearTimeout(timer);timer=setTimeout(push,1500)}else if(cloudOn()){if(cloudKey()){clearTimeout(ctimer);setSync('Kaydediliyor…','busy');ctimer=setTimeout(cloudSave,700)}else setSync('Görüntüleme modu')}else setSync('Bu cihazda kayıtlı')}
 app.addEventListener('click',e=>{if(Date.now()<noClickUntil){e.preventDefault();e.stopPropagation();return}{const rw=e.target.closest('.row[data-sid]');anchorId=rw?rw.dataset.sid:null}const b=e.target.closest('[data-act]');if(!b)return;const a=b.dataset.act;const m=state.months.find(x=>x.id===cur);
  if(!canWrite()&&['tick','upto','add','del','emode','sedit','sadd','ssel','slink','nopen','cdone','csend','editnum','savenum'].includes(a)){toast('Değişiklik yapmak için sağ üstten giriş yapın.');return}
@@ -577,7 +595,7 @@ app.addEventListener('submit',async e=>{if(e.target.id!=='lform')return;e.preven
  lbusy=true;lerr='';render();
  try{const r=await fetch(url,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({action:'check',key})});const j=await r.json();
   if(!j.ok){lbusy=false;lerr=j.err==='key'?'Şifre yanlış.':'Bağlantı kuruldu ama giriş başarısız ('+j.err+').';render();return}
-  try{localStorage.setItem(CKK,key)}catch(_){}state.settings=Object.assign({},state.settings,{api:url});lbusy=false;ldlg=false;render();toast('Giriş yapıldı. Değişiklikler artık buluta kaydediliyor.');await cloudLoad(true);startCloud()}
+  try{localStorage.setItem(CKK,key);localStorage.setItem('rapor-takip-cloud-url',url)}catch(_){}state.settings=Object.assign({},state.settings,{api:url});lbusy=false;ldlg=false;render();toast('Giriş yapıldı. Değişiklikler artık buluta kaydediliyor.');await cloudLoad(true);startCloud()}
  catch(_){lbusy=false;lerr='Bulut adresine ulaşılamadı. Adresi ve internet bağlantısını kontrol edin.';render()}});
 app.addEventListener('submit',e=>{if(e.target.id!=='sform')return;e.preventDefault();
  const v=id=>document.getElementById(id);const t=v('f_t').value.trim();if(!t)return;
@@ -632,7 +650,7 @@ let restoreA=null;try{const u=JSON.parse(sessionStorage.getItem(UIK)||'null');if
 render();
 if(restoreY!=null){const go=()=>{if(!restoreAnchor(restoreA))scrollTo(0,restoreY)};requestAnimationFrame(go);try{document.fonts&&document.fonts.ready.then(()=>requestAnimationFrame(go))}catch(_){}}
 (async()=>{try{if(window.claude&&typeof window.claude.use==='function')art=await window.claude.use('artifact')}catch(e){art=null}
- if(!art){try{const raw=JSON.parse(localStorage.getItem(KEY)||'null');if(raw&&raw.state&&Array.isArray(raw.state.months)&&(raw.base===EMB||(cloudOn()&&raw.rev!=null))){state=raw.state;if(raw.rev!=null)rev=raw.rev;migrate();syncSteps();render()}}catch(e){}
+ if(!art){try{const raw=JSON.parse(localStorage.getItem(KEY)||'null');if(raw&&raw.state&&raw.state.settings&&raw.state.settings.api&&!cloudUrl())state.settings=Object.assign({},state.settings,{api:raw.state.settings.api});if(raw&&raw.state&&Array.isArray(raw.state.months)&&(raw.base===EMB||(cloudOn()&&raw.rev!=null))){state=raw.state;if(raw.rev!=null)rev=raw.rev;baseSnap=raw.snap||J(raw.state);migrate();syncSteps();render()}}catch(e){}
   if(cloudOn()){setSync('Buluta bağlanıyor…','busy');cloudLoad(true);startCloud()}
   else setSync('Bu cihazda kayıtlı')}else{setSync('Telefon ve bilgisayarla eşitleniyor');render()}})();
 }
